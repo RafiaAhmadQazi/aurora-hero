@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rafia Ahmad Qazi | Aurora Hero</title>
+<meta name="claude:search" content="A portfolio hero with a fullscreen fragment shader: a slowly drifting aurora in teal, violet and pink that leans toward the cursor, with film grain on top and a headline over it. Includes the commented GLSL source and a reduced-motion static fallback. Similar to a WebGL shader background or generative gradient hero.">
+<style>
+:root{--ink:#f5f6ff;--sub:#c9cbe6;--bg:#f4f4f8;--surface:#fff;--text:#1b1b23;--muted:#5b5b6b;--border:#d9d9e4;--focus:#9db7ff;--code:#f0f0f6}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0b0b12;--surface:#15151f;--text:#f1f1f6;--muted:#a3a3b5;--border:#2c2c40;--code:#0f0f18}}
+:root[data-theme="dark"]{--bg:#0b0b12;--surface:#15151f;--text:#f1f1f6;--muted:#a3a3b5;--border:#2c2c40;--code:#0f0f18}
+*{box-sizing:border-box}
+:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px);scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+
+/* hero: CSS gradient is the fallback (no WebGL, or the canvas fails) */
+.hero{position:relative;min-height:100svh;display:grid;place-items:center;overflow:hidden;
+  background:radial-gradient(120% 90% at 20% 0%,#1d8f86 0%,transparent 55%),radial-gradient(100% 80% at 90% 20%,#5b3fd1 0%,transparent 55%),#070b1f}
+.hero canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+/* scrim keeps text readable wherever the aurora is brightest */
+.hero::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(70% 55% at 50% 50%,rgba(5,8,22,.62),rgba(5,8,22,0) 75%)}
+.copy{position:relative;z-index:1;text-align:center;padding:24px;max-width:820px}
+.eyebrow{margin:0 0 14px;font-size:.85rem;letter-spacing:.18em;text-transform:uppercase;color:var(--sub)}
+h1{margin:0;font-size:clamp(2.4rem,8vw,5.2rem);line-height:1.04;font-weight:800;color:var(--ink);text-shadow:0 2px 24px rgba(5,8,22,.55)}
+.lead{margin:18px auto 28px;max-width:34em;font-size:clamp(1.02rem,2.4vw,1.3rem);color:var(--sub);text-shadow:0 1px 12px rgba(5,8,22,.6)}
+.cta{display:inline-block;padding:12px 26px;border-radius:999px;background:#fff;color:#0b0f26;font-weight:700;text-decoration:none;transition:transform 160ms ease}
+.cta:hover{transform:translateY(-2px)}
+.cta:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){.cta{transition:none}.cta:hover{transform:none}}
+
+main{max-width:860px;margin:0 auto;padding:48px 18px 72px}
+h2{font-size:1.25rem;margin:0 0 8px}
+p{color:var(--muted);margin:0 0 14px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:20px;margin-top:20px}
+code{font-family:ui-monospace,Consolas,monospace;font-size:.88em}
+pre{margin:0;padding:16px;background:var(--code);border:1px solid var(--border);border-radius:10px;overflow-x:auto;font:13px/1.5 ui-monospace,Consolas,monospace;color:var(--text);max-height:520px;overflow-y:auto}
+</style>
+</head>
+<body>
+<section class="hero" id="hero" aria-label="Introduction">
+  <canvas id="gl" aria-hidden="true"></canvas>
+  <div class="copy">
+    <p class="eyebrow">Front-end · AI interfaces</p>
+    <h1>Rafia Ahmad Qazi</h1>
+    <p class="lead">I build interfaces where AI, motion and careful details come together.</p>
+    <a class="cta" href="#about-shader">How this hero works</a>
+  </div>
+</section>
+
+<main id="about-shader">
+  <section class="card">
+    <h2>Fallback and performance</h2>
+    <p><strong>One-liner:</strong> with reduced motion on, the shader draws a single still frame and stops; without WebGL the hero falls back to a CSS gradient in the same palette. Otherwise it caps the pixel ratio at 1.5 (and the total pixels at about 2.4 million) and stops drawing while the tab is hidden or the hero is off screen.</p>
+  </section>
+  <section class="card">
+    <h2>Shader source</h2>
+    <p>This is the exact fragment shader running behind the headline, with comments in plain words.</p>
+    <pre id="src" tabindex="0" aria-label="Fragment shader source code"></pre>
+  </section>
+</main>
+
+<script id="fs" type="x-shader/x-fragment">
+// ---- setup -----------------------------------------------------------
+// Precision: use high float precision when the GPU offers it, else medium.
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2  u_resolution; // canvas size in pixels
+uniform float u_time;       // seconds since start (frozen for reduced motion)
+uniform vec2  u_mouse;      // cursor, 0..1, y up, smoothed in JS
+
+// ---- noise toolkit ---------------------------------------------------
+// hash: turns a 2D grid point into a pseudo-random number in 0..1.
+float hash(vec2 p){
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+// vnoise: smooth random "hills" made by blending hashes of 4 nearby corners.
+float vnoise(vec2 p){
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);            // ease the blend so there are no hard edges
+  float a = hash(i),               b = hash(i + vec2(1.0, 0.0));
+  float c = hash(i + vec2(0.0, 1.0)), d = hash(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+// fbm: stacks 4 noise layers, each finer and fainter, for cloud-like detail.
+float fbm(vec2 p){
+  float v = 0.0, amp = 0.5;
+  mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);   // rotate each layer so patterns don't line up
+  for (int i = 0; i < 4; i++){
+    v += amp * vnoise(p);
+    p = rot * p * 2.02;
+    amp *= 0.5;
+  }
+  return v;
+}
+
+void main(){
+  // ---- coordinates ---------------------------------------------------
+  vec2 uv = gl_FragCoord.xy / u_resolution;                          // 0..1 across the screen
+  vec2 p  = (gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y; // centred, aspect-correct
+  vec2 m  = (u_mouse - 0.5) * vec2(u_resolution.x / u_resolution.y, 1.0); // cursor in the same space
+
+  // ---- mouse influence ----------------------------------------------
+  // Near the cursor, nudge the sample point toward it, so the flow leans that way.
+  vec2 toM = m - p;
+  float pull = exp(-dot(toM, toM) * 2.5);   // strong close to the cursor, fades with distance
+  p += toM * pull * 0.18;
+
+  // ---- flow field (domain warping) ----------------------------------
+  // Warp the coordinates with noise, then warp again, so the pattern swirls like curtains.
+  float t = u_time * 0.06;                  // slow on purpose, aurora should drift, not race
+  vec2 q = vec2(fbm(p * 1.4 + vec2(0.0, t)),
+                fbm(p * 1.4 + vec2(5.2, 1.3) - t));
+  vec2 r = vec2(fbm(p * 1.6 + 2.0 * q + vec2(1.7, 9.2) + t * 1.3),
+                fbm(p * 1.6 + 2.0 * q + vec2(8.3, 2.8) - t));
+  float f = fbm(p * 1.2 + 2.5 * r);         // final pattern value, roughly 0..1
+
+  // ---- palette -------------------------------------------------------
+  vec3 deep   = vec3(0.027, 0.043, 0.122);  // night sky navy
+  vec3 teal   = vec3(0.098, 0.827, 0.710);
+  vec3 violet = vec3(0.486, 0.361, 1.000);
+  vec3 pink   = vec3(1.000, 0.431, 0.780);
+
+  vec3 col = deep;
+  col = mix(col, teal,   smoothstep(0.30, 0.75, f));          // bright ribbons where f is high
+  col = mix(col, violet, smoothstep(0.35, 0.90, q.x) * 0.75); // violet washes from the first warp
+  col += pink * pow(r.y, 3.0) * 0.35;                         // pink highlights only at the peaks
+
+  // ---- readability ---------------------------------------------------
+  // Dim the middle of the screen where the headline sits, keep the edges lively.
+  float centre = length((uv - vec2(0.5, 0.5)) * vec2(1.0, 1.25));
+  col *= 0.45 + 0.55 * smoothstep(0.05, 0.75, centre);
+
+  // soft vignette so the corners fall away into the dark
+  col *= 1.0 - 0.35 * smoothstep(0.55, 1.1, centre);
+
+  // ---- grain ---------------------------------------------------------
+  // Tiny random brightness per pixel, re-rolled over time, like film grain. Also hides colour banding.
+  float g = hash(gl_FragCoord.xy + fract(u_time * 7.0) * 100.0) - 0.5;
+  col += g * 0.05;
+
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+</script>
+
+<script>
+(function(){
+  var hero=document.getElementById('hero'), canvas=document.getElementById('gl');
+  var fsSrc=document.getElementById('fs').textContent.trim();
+  document.getElementById('src').textContent=fsSrc;
+
+  var gl=canvas.getContext('webgl',{antialias:false,alpha:false,powerPreference:'low-power'});
+  if(!gl){return}   // CSS gradient on .hero stays visible as the fallback
+
+  function compile(type,src){
+    var s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){console.error(gl.getShaderInfoLog(s));return null}
+    return s;
+  }
+  var vs=compile(gl.VERTEX_SHADER,'attribute vec2 a;void main(){gl_Position=vec4(a,0.0,1.0);}');
+  var fs=compile(gl.FRAGMENT_SHADER,fsSrc);
+  if(!vs||!fs){canvas.style.display='none';return}
+  var prog=gl.createProgram();gl.attachShader(prog,vs);gl.attachShader(prog,fs);gl.linkProgram(prog);
+  if(!gl.getProgramParameter(prog,gl.LINK_STATUS)){console.error(gl.getProgramInfoLog(prog));canvas.style.display='none';return}
+  gl.useProgram(prog);
+
+  // one oversized triangle covers the whole screen
+  var buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+  var loc=gl.getAttribLocation(prog,'a');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+  var uRes=gl.getUniformLocation(prog,'u_resolution'),uTime=gl.getUniformLocation(prog,'u_time'),uMouse=gl.getUniformLocation(prog,'u_mouse');
+
+  var reduceMq=window.matchMedia('(prefers-reduced-motion: reduce)');
+  var STILL_TIME=14.0;                      // the frame shown when motion is reduced
+  var mouse={x:.5,y:.5,tx:.5,ty:.5};
+  var raf=0,start=performance.now(),onScreen=true;
+
+  function resize(){
+    var dpr=Math.min(window.devicePixelRatio||1,1.5);
+    var w=hero.clientWidth*dpr,h=hero.clientHeight*dpr,maxPx=2.4e6;
+    if(w*h>maxPx){var k=Math.sqrt(maxPx/(w*h));w*=k;h*=k}
+    canvas.width=Math.max(1,Math.floor(w));canvas.height=Math.max(1,Math.floor(h));
+    gl.viewport(0,0,canvas.width,canvas.height);
+    if(reduceMq.matches)draw(STILL_TIME);
+  }
+  function draw(time){
+    gl.uniform2f(uRes,canvas.width,canvas.height);
+    gl.uniform1f(uTime,time);
+    gl.uniform2f(uMouse,mouse.x,mouse.y);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+  }
+  function frame(now){
+    raf=requestAnimationFrame(frame);
+    mouse.x+=(mouse.tx-mouse.x)*0.06;mouse.y+=(mouse.ty-mouse.y)*0.06;   // ease toward the cursor
+    draw((now-start)/1000);
+  }
+  function play(){if(!raf&&!reduceMq.matches&&onScreen&&!document.hidden)raf=requestAnimationFrame(frame)}
+  function stop(){if(raf){cancelAnimationFrame(raf);raf=0}}
+  function applyMotionPref(){if(reduceMq.matches){stop();draw(STILL_TIME)}else play()}
+
+  window.addEventListener('pointermove',function(e){
+    var r=hero.getBoundingClientRect();
+    mouse.tx=Math.min(1,Math.max(0,(e.clientX-r.left)/r.width));
+    mouse.ty=Math.min(1,Math.max(0,1-(e.clientY-r.top)/r.height));
+  },{passive:true});
+  document.addEventListener('visibilitychange',function(){document.hidden?stop():play()});
+  if('IntersectionObserver' in window)new IntersectionObserver(function(en){onScreen=en[0].isIntersecting;onScreen?play():stop()}).observe(hero);
+  if(reduceMq.addEventListener)reduceMq.addEventListener('change',applyMotionPref);
+  canvas.addEventListener('webglcontextlost',function(e){e.preventDefault();stop();canvas.style.display='none'});
+  if('ResizeObserver' in window)new ResizeObserver(resize).observe(hero);else window.addEventListener('resize',resize);
+  resize();applyMotionPref();
+})();
+</script>
+</body>
+</html>
